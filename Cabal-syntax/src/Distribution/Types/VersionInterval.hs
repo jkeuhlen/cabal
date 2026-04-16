@@ -104,10 +104,16 @@ stage1 = cataVersionRange alg
     alg (OrEarlierVersionF v) = [VersionInterval zeroLowerBound (UpperBound v InclusiveBound)]
     -- \^>= version-range's upper bound should be MajorBound
     alg (MajorBoundVersionF v) = [VersionInterval (LowerBound v InclusiveBound) (UpperBound (majorUpperBound v) ExclusiveBound)]
-    -- union: just merge the version intervals
+    -- union: identical subexpressions are common in pathological patterns.
+    -- Avoid duplicating their interval streams when we can see that cheaply.
+    alg (UnionVersionRangesF v1 v2)
+      | v1 == v2 = v1
+    alg (UnionVersionRangesF [i1] [i2]) = stage2and3Pair i1 i2
     alg (UnionVersionRangesF v1 v2) = v1 ++ v2
-    -- intersection: pairwise intersect. Strip empty intervals. Sort to restore the invariant.
-    alg (IntersectVersionRangesF v1 v2) = mapMaybe nonEmptyInterval $ liftA2 intersectInterval (stage2and3 v1) (stage2and3 v2)
+    -- intersection: identical subexpressions collapse to their canonical form.
+    alg (IntersectVersionRangesF v1 v2)
+      | v1 == v2 = stage2and3 v1
+      | otherwise = mapMaybe nonEmptyInterval $ liftA2 intersectInterval (stage2and3 v1) (stage2and3 v2)
 
 -- | Check that interval is non-empty
 nonEmptyInterval :: VersionInterval -> Maybe VersionInterval
@@ -141,7 +147,23 @@ postprocess :: [VersionInterval] -> VersionIntervals
 postprocess = checkInvariant . VersionIntervals . stage2and3
 
 stage2and3 :: [VersionInterval] -> [VersionInterval]
-stage2and3 = stage3 . stage2
+stage2and3 [] = []
+stage2and3 [i] = [i]
+stage2and3 [i1, i2] = stage2and3Pair i1 i2
+stage2and3 [i1, i2, i3] = stage3 (sort3ByLowerBound i1 i2 i3)
+stage2and3 is = stage3 (stage2 is)
+
+sort3ByLowerBound :: VersionInterval -> VersionInterval -> VersionInterval -> [VersionInterval]
+sort3ByLowerBound i1 i2 i3
+  | lowerboundCmp i1 i2 == GT = sort3ByLowerBound i2 i1 i3
+  | lowerboundCmp i2 i3 == GT = sort3ByLowerBound i1 i3 i2
+  | otherwise = [i1, i2, i3]
+
+stage2and3Pair :: VersionInterval -> VersionInterval -> [VersionInterval]
+stage2and3Pair i1@(VersionInterval lb ub) i2@(VersionInterval lb' ub')
+  | lowerboundCmp i1 i2 == GT = stage2and3Pair i2 i1
+  | doesNotTouch ub lb' = [i1, i2]
+  | otherwise = [VersionInterval lb (unionUpper ub ub')]
 
 stage3 :: [VersionInterval] -> [VersionInterval]
 stage3 [] = []
