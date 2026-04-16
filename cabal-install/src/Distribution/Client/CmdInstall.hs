@@ -68,7 +68,6 @@ import Distribution.Client.ProjectConfig
   ( ProjectPackageLocation (..)
   , fetchAndReadSourcePackages
   , projectConfigWithBuilderRepoContext
-  , resolveBuildTimeSettings
   , withGlobalConfig
   , withProjectOrGlobalConfig
   )
@@ -179,8 +178,7 @@ import Distribution.Solver.Types.PackageConstraint
   ( PackageProperty (..)
   )
 import Distribution.Solver.Types.PackageIndex
-  ( lookupPackageName
-  , searchByName
+  ( searchByName
   )
 import Distribution.Solver.Types.SourcePackage
   ( SourcePackage (..)
@@ -653,41 +651,6 @@ withoutProject
   -> IO ([PackageSpecifier UnresolvedSourcePackage], [URI], [TargetSelector], ProjectConfig)
 withoutProject verbosity globalConfig targetStrings = do
   tss <- traverse (parseWithoutProjectTargetSelector verbosity) targetStrings
-  let
-    ProjectConfigBuildOnly
-      { projectConfigLogsDir
-      } = projectConfigBuildOnly globalConfig
-
-    ProjectConfigShared
-      { projectConfigStoreDir
-      } = projectConfigShared globalConfig
-
-    mlogsDir = flagToMaybe projectConfigLogsDir
-    mstoreDir = flagToMaybe projectConfigStoreDir
-
-  cabalDirLayout <- mkCabalDirLayout mstoreDir mlogsDir
-
-  let buildSettings = resolveBuildTimeSettings verbosity cabalDirLayout globalConfig
-
-  SourcePackageDb{packageIndex} <-
-    projectConfigWithBuilderRepoContext
-      verbosity
-      buildSettings
-      (getSourcePackages verbosity)
-
-  for_ (concatMap woPackageNames tss) $ \name -> do
-    when (null (lookupPackageName packageIndex name)) $ do
-      let xs = searchByName packageIndex (unPackageName name)
-      let emptyIf True _ = []
-          emptyIf False zs = zs
-          str2 =
-            emptyIf
-              (null xs)
-              [ "Did you mean any of the following?\n"
-              , unlines (("- " ++) . unPackageName . fst <$> xs)
-              ]
-      dieWithException verbosity $ WithoutProject (unPackageName name) str2
-
   let
     packageSpecifiers :: [PackageSpecifier UnresolvedSourcePackage]
     (uris, packageSpecifiers) = partitionEithers $ map woPackageSpecifiers tss
